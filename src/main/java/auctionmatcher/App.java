@@ -19,6 +19,9 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /**
  * Whisky Auction Matcher.
@@ -79,15 +82,26 @@ public final class App {
         // 2. collection
         BrowserAuctionCollector.Options opt = new BrowserAuctionCollector.Options(headless, Duration.ofSeconds(delay),
                 limit, fresh, Path.of(".checkpoint").toAbsolutePath(), AuctionFilter.DEFAULT, App::log);
-        List<CollectionResult> results = new ArrayList<>();
+        // The crawl delay is per host and each site has its own browser and pacer, so the sites are collected in
+        // parallel: wall time is that of the slowest site instead of the sum of all of them.
+        List<BrowserAuctionCollector> collectors = new ArrayList<>();
         for (String s : sites) {
-            BrowserAuctionCollector c = switch (s.trim()) {
+            collectors.add(switch (s.trim()) {
                 case "whiskyauction" -> new WhiskyAuctionCollector(opt);
                 case "rcaauction" -> new RcaAuctionCollector(opt);
                 default -> throw new IllegalArgumentException("unknown site " + s);
-            };
-            log("collecting " + c.site().displayName() + " (" + c.site().browserUrl() + ")");
-            results.add(c.collect());
+            });
+        }
+        List<CollectionResult> results = new ArrayList<>();
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Future<CollectionResult>> running = new ArrayList<>();
+            for (BrowserAuctionCollector c : collectors) {
+                log("collecting " + c.site().displayName() + " (" + c.site().browserUrl() + ")");
+                running.add(pool.submit(c::collect));
+            }
+            for (Future<CollectionResult> f : running) {
+                results.add(f.get()); // collect() reports its own failures in the result; it does not throw
+            }
         }
 
         // 3. filter, match, export
@@ -164,7 +178,7 @@ public final class App {
         return (r.totalMemory() - r.freeMemory()) >> 20;
     }
 
-    private static void log(String s) {
+    private static synchronized void log(String s) {
         System.out.println(LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + "  " + s);
         System.out.flush();
     }
