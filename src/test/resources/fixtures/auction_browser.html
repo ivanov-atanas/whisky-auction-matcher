@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Auction browser (test double)</title>
+<script>var drupalSettings = {"wac":{"auction_id":"999"}};</script>
+<style>.collapsed .body{display:none} .hidden{display:none}</style>
+</head><body>
+<!-- Structure of the WAC auction browser (ids, classes) with a tiny in-page "server"; used by AuctionBrowserPageTest. -->
+<div class="server-time-block"><div class="header-block-title">Auction Closes</div><div class="header-block-content"><span>09 January 2027</span></div></div>
+<div class="eu-cookie-compliance-banner" id="cookies"><button class="decline-button" onclick="document.getElementById('cookies').style.display='none'">Decline</button></div>
+<div id="fb_result" class="collapsed" onclick="this.classList.remove('collapsed')"><span>Current bid</span>
+  <div class="body" onclick="event.stopPropagation()"><input id="f_result_from"><input id="f_result_to"></div></div>
+<div id="fb_alcohol_strength" class="collapsed" onclick="this.classList.remove('collapsed')"><span>Alcohol strength</span>
+  <div class="body" onclick="event.stopPropagation()"><input id="f_alcohol_strength_from"><input id="f_alcohol_strength_to"></div></div>
+<div id="mainsubmit"><button type="button" onclick="search()">Show results</button><button type="button">Reset</button></div>
+<div class="dataTables_length"><select onchange="pageSize=+this.value;page=0;render()"><option value="2" selected>2</option><option value="100">100</option></select></div>
+<div id="dt_whiskybrowser_info"></div>
+<div id="dt_noresults" class="hidden">No results</div>
+<div id="cardoutput"></div>
+<a id="dt_whiskybrowser_next" class="paginate_button next" onclick="if((page+1)*pageSize<rows.length){page++;render()}">Next</a>
+<script>
+// lots: id, current bid (EUR), ABV
+var all = [[1,50,46],[2,150,50],[3,100,40],[4,0,60],[5,120,100],[6,30,57.1],[7,80,46]];
+var rows = all, page = 0, pageSize = 2;
+function val(id){ var v = document.getElementById(id).value; return v === '' ? null : parseFloat(v); }
+function search(){
+  var max = val('f_result_to'), from = val('f_alcohol_strength_from'), to = val('f_alcohol_strength_to');
+  // like the real site, the bid filter only returns lots that have a bid
+  rows = all.filter(function(l){ return (max === null || (l[1] > 0 && l[1] <= max))
+      && (from === null || l[2] >= from) && (to === null || l[2] <= to); });
+  page = 0; render();
+}
+function render(){
+  setTimeout(function(){
+    var out = document.getElementById('cardoutput'); out.innerHTML = '';
+    var slice = rows.slice(page*pageSize, (page+1)*pageSize);
+    slice.forEach(function(l){ var d = document.createElement('div'); d.className = 'card'; d.id = 'card-item-' + l[0];
+      d.textContent = 'Lot ' + l[0]; out.appendChild(d); });
+    document.getElementById('dt_noresults').className = rows.length ? 'hidden' : '';
+    document.getElementById('dt_whiskybrowser_info').textContent = rows.length
+      ? 'Showing ' + (page*pageSize+1) + ' to ' + (page*pageSize+slice.length) + ' of ' + rows.length + ' item(s)' : '';
+  }, 150);
+}
+render();
+</script>
+</body></html>
