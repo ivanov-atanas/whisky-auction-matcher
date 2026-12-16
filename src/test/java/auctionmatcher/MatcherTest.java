@@ -126,11 +126,31 @@ class MatcherTest {
     }
 
     @Test
-    void sameBottlingWithDifferentCaskNumbersAndRatingsIsAmbiguous() {
+    void caskNumberInColumnGPicksTheCask() {
         AuctionItem pe = lot("9", "Distillery", "Port Ellen", "Bottler label", "Douglas Laing & Co. Ltd.", "Series",
                 "The Old Malt Cask", "Distilled date", "1983", "Bottled date", "2010", "Age", "27", "Cask no.", "DL 6587",
                 "Alcohol strength", "50% vol");
-        assertEquals(Matcher.Status.AMBIGUOUS, matcher.match(pe).status()); // cask numbers are not used to decide
+        Matcher.Result r = matcher.match(pe);
+        assertTrue(r.matched(), r.reason());
+        assertEquals("89", r.rating()); // DL 6587, not DL 6708 (88.05)
+        AuctionItem otherCask = lot("10", "Distillery", "Port Ellen", "Bottler label", "Douglas Laing & Co. Ltd.",
+                "Series", "The Old Malt Cask", "Distilled date", "1983", "Bottled date", "2010", "Age", "27",
+                "Cask no.", "DL 7001", "Alcohol strength", "50% vol");
+        assertFalse(matcher.match(otherCask).matched(), "a cask the workbook does not list");
+        AuctionItem noCask = lot("11", "Distillery", "Port Ellen", "Bottler label", "Douglas Laing & Co. Ltd.",
+                "Series", "The Old Malt Cask", "Distilled date", "1983", "Bottled date", "2010", "Age", "27",
+                "Alcohol strength", "50% vol");
+        assertEquals(Matcher.Status.AMBIGUOUS, matcher.match(noCask).status());
+    }
+
+    @Test
+    void caskNumberFormats() {
+        assertEquals(java.util.Set.of("4900"), auctionmatcher.match.CaskNumbers.tokens("DL REF 4900"));
+        assertEquals(java.util.Set.of("800048", "800", "48"), auctionmatcher.match.CaskNumbers.tokens("800 048"));
+        assertTrue(auctionmatcher.match.CaskNumbers.tokens("3923-3926, 3943").containsAll(java.util.Set.of("3924", "3943")));
+        assertTrue(auctionmatcher.match.CaskNumbers.tokens("9797 to 9801").contains("9799"));
+        assertEquals(java.util.Set.of("52"), auctionmatcher.match.CaskNumbers.tokens("UC052"));
+        assertTrue(auctionmatcher.match.CaskNumbers.tokens("see notes").isEmpty());
     }
 
     @Test

@@ -1,11 +1,14 @@
 package auctionmatcher.auction;
 
 import auctionmatcher.browser.BrowserSession;
+import auctionmatcher.browser.Credentials;
+import auctionmatcher.browser.LoggedOutException;
 import auctionmatcher.browser.PageStructureException;
 import auctionmatcher.browser.Waits;
 import auctionmatcher.pages.AuctionBrowserPage;
 import auctionmatcher.pages.AuctionBrowserPage.ResultCounter;
 import auctionmatcher.pages.ItemPage;
+import auctionmatcher.pages.LoginPage;
 import auctionmatcher.pages.TextListingPage;
 import auctionmatcher.pipeline.AuctionFilter;
 import auctionmatcher.pipeline.Checkpoint;
@@ -32,15 +35,16 @@ import java.util.function.Consumer;
  * <p>
  * All page interaction lives in the page objects ({@link AuctionBrowserPage}, {@link ItemPage},
  * {@link TextListingPage}); this class only orchestrates: passes, checkpointing, retries and network recovery.
- * No login is performed (the auction is public) and nothing on the site is changed. Page requests are spaced by the
- * site's robots.txt crawl delay.
+ * When {@link Options#credentials()} are given, every new browser session logs in first (see {@link LoginPage}) and a
+ * session that expires mid-run is logged in again; without them the public auction is browsed anonymously. Nothing on
+ * the site is changed. Page requests are spaced by the site's robots.txt crawl delay.
  */
 public abstract class BrowserAuctionCollector {
     private static final int MAX_NETWORK_RECOVERIES = 20;
     private static final Duration MAX_NETWORK_WAIT = Duration.ofHours(6);
 
     public record Options(boolean headless, Duration delay, int limit, boolean fresh, Path checkpointDir,
-                          AuctionFilter filter, Consumer<String> log) {
+                          AuctionFilter filter, Credentials credentials, Consumer<String> log) {
     }
 
     protected final AuctionSite site;
@@ -62,7 +66,7 @@ public abstract class BrowserAuctionCollector {
         CollectionResult res = new CollectionResult(site);
         Checkpoint cp = null;
         try {
-            session.start();
+            startSession(false);
             openBrowserPage(res);
             cp = Checkpoint.open(opt.checkpointDir(), site.id(), res.auctionId, opt.fresh());
             if (!cp.items().isEmpty()) {
@@ -80,7 +84,7 @@ public abstract class BrowserAuctionCollector {
                     // the checkpoint keeps every lot already read; resume the same workflow once the network is back
                     log("network lost (" + describe(e) + "); waiting for it to return");
                     awaitNetwork();
-                    session.restart();
+                    startSession(true);
                 }
             }
             res.items.addAll(cp.items());
@@ -229,6 +233,14 @@ public abstract class BrowserAuctionCollector {
             } catch (NoSuchSessionException e) {
                 last = e;
                 restartBrowser(res);
+            } catch (LoggedOutException e) {
+                if (opt.credentials() == null) {
+                    throw e; // the site now requires a login and none is configured
+                }
+                last = e;
+                log("logged out at lot " + id + "; logging in again");
+                browser.focus();
+                logIn(); // in a tab of its own: the results tab keeps its page
             } catch (RuntimeException e) {
                 if (e instanceof WebDriverException && isNetworkError(e)) {
                     throw e;
@@ -248,7 +260,7 @@ public abstract class BrowserAuctionCollector {
 
     private void restartBrowser(CollectionResult res) {
         log("browser session lost; restarting");
-        session.restart();
+        startSession(true);
         openBrowserPage(res);
         applyFilters(res);
     }
@@ -289,6 +301,23 @@ public abstract class BrowserAuctionCollector {
                     readLot(res, cp, id);
                 }
             }
+        }
+    }
+
+    /** Starts (or restarts) the browser and logs in when credentials are configured. */
+    private void startSession(boolean restart) {
+        if (restart) {
+            session.restart();
+        } else {
+            session.start();
+        }
+        logIn();
+    }
+
+    private void logIn() {
+        if (opt.credentials() != null) {
+            new LoginPage(session.driver(), session.pacer(), site).logIn(opt.credentials());
+            log("logged in as " + opt.credentials().username());
         }
     }
 

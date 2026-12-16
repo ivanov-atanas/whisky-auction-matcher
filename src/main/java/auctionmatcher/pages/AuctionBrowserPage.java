@@ -66,9 +66,6 @@ public class AuctionBrowserPage extends BasePage {
     @FindBy(xpath = "//*[@id=\"f_result_to\"]")
     private List<WebElement> filterControls;
 
-    @FindBy(css = ".eu-cookie-compliance-banner button.decline-button")
-    private List<WebElement> cookieDecline;
-
     private final AuctionSite site;
     private String windowHandle;
 
@@ -217,13 +214,6 @@ public class AuctionBrowserPage extends BasePage {
     }
 
     // ---- internals -----------------------------------------------------------------------------------------------
-
-    private void declineCookies() {
-        if (displayed(cookieDecline)) {
-            cookieDecline.getFirst().click();
-            sleep(Duration.ofSeconds(1));
-        }
-    }
 
     private void expand(WebElement section, WebElement input) {
         if (!input.isDisplayed()) {

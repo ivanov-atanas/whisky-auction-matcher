@@ -20,11 +20,24 @@ import java.math.BigDecimal;
  * @param distillery   column K
  * @param linkA        hyperlink attached to cell A, if any
  * @param linkB        hyperlink attached to cell B, if any
+ * @param vintage      distillation year stated apart from the name (WhiskyFun notes); null for workbook rows
+ * @param bottler      bottler stated apart from the name, "OB" for official bottlings (WhiskyFun notes); null for
+ *                     workbook rows, whose names carry a bottler code instead
  */
 public record WhiskyRecord(int row, String nameA, String nameB, String ageRaw, Integer age, String strengthRaw,
                            BigDecimal strength, String sizeRaw, Integer sizeMl, String yearRaw, Integer year,
                            String extraG, String extraGShown, String ratingRaw, String myRatingRaw, String listings,
-                           String distillery, String linkA, String linkB) {
+                           String distillery, String linkA, String linkB, Integer vintage, String bottler) {
+
+    /** A row that is not from the workbook (e.g. a WhiskyFun tasting note): name, strength and score only. */
+    public static WhiskyRecord external(int row, String name, BigDecimal strength, Integer age, Integer sizeMl,
+                                       Integer bottledYear, Integer vintage, String bottler, String details,
+                                       String rating, String link) {
+        return new WhiskyRecord(row, null, name, age == null ? null : String.valueOf(age), age,
+                strength == null ? null : strength.toPlainString() + " % Vol.", strength,
+                sizeMl == null ? null : sizeMl + " ml", sizeMl, bottledYear == null ? null : String.valueOf(bottledYear),
+                bottledYear, details, details, rating, null, null, null, null, link, vintage, bottler);
+    }
 
     /** The identifying name: column B, or column A when B is empty (e.g. row 4). */
     public String primaryName() {
@@ -46,6 +59,6 @@ public record WhiskyRecord(int row, String nameA, String nameB, String ageRaw, I
 
     public WhiskyRecord withLinks(String a, String b) {
         return new WhiskyRecord(row, nameA, nameB, ageRaw, age, strengthRaw, strength, sizeRaw, sizeMl, yearRaw, year,
-                extraG, extraGShown, ratingRaw, myRatingRaw, listings, distillery, a, b);
+                extraG, extraGShown, ratingRaw, myRatingRaw, listings, distillery, a, b, vintage, bottler);
     }
 }

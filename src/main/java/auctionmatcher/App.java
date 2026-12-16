@@ -5,6 +5,18 @@ import auctionmatcher.auction.BrowserAuctionCollector;
 import auctionmatcher.auction.CollectionResult;
 import auctionmatcher.auction.RcaAuctionCollector;
 import auctionmatcher.auction.WhiskyAuctionCollector;
+import auctionmatcher.auction.AuctionSite;
+import auctionmatcher.auction.PageParsers.AuctionClosing;
+import auctionmatcher.browser.BrowserSession;
+import auctionmatcher.browser.Credentials;
+import auctionmatcher.db.WhiskyRecord;
+import auctionmatcher.shop.ShopRun;
+import auctionmatcher.shop.SpiritType;
+import auctionmatcher.web.WebClient;
+import auctionmatcher.whiskyfun.WhiskyFunIndex;
+import auctionmatcher.notify.Mailer;
+import auctionmatcher.pages.CalendarPage;
+import auctionmatcher.schedule.RunScheduler;
 import auctionmatcher.db.DatabaseIndex;
 import auctionmatcher.db.WorkbookLocator;
 import auctionmatcher.db.WorkbookReader;
@@ -31,8 +43,24 @@ import java.util.concurrent.Future;
  * </pre>
  * Options: --sites whiskyauction,rcaauction  --limit N  --workbook PATH  --out PATH  --delay SECONDS
  * --show-browser  --fresh (ignore the resume checkpoint)
+ * --email (send the results of a complete run to the addresses in email-recipients.txt)
+ * --no-whiskyfun-update (use the local WhiskyFun copy as it is)
  * <p>
- * Exit code 0 only when every page and every lot of both sites was processed.
+ * Rum, cognac and armagnac lots (by their auction category) are rated by WhiskyFun, whiskies by the workbook.
+ * <pre>
+ * mvn -q compile exec:java -Dexec.args="--shops all"        # the 33 shops, products of 46–100 % vol
+ * mvn -q compile exec:java -Dexec.args="--shops whisky.bg,drinkme.bg --out x.csv"
+ * </pre>
+ * <pre>
+ * mvn -q compile exec:java -Dexec.args="--schedule"     # read the auction calendars, schedule runs 7 days before closing
+ * mvn -q compile exec:java -Dexec.args="--test-email"   # check mail.properties / email-recipients.txt
+ * </pre>
+ * <p>
+ * Login: WAC_USERNAME / WAC_PASSWORD environment variables, or username= / password= in
+ * wac-credentials.properties in the working directory (git-ignored). Without them the sites are browsed anonymously.
+ * <p>
+ * Exit code 0 only when every page and every lot of both sites was processed (and, with --email, the results were
+ * sent); 2 incomplete run, 3 e-mail could not be sent, 4 configuration error.
  */
 public final class App {
     public static final String OUTPUT = "auction_whisky_matches.csv";
@@ -49,6 +77,11 @@ public final class App {
         int delay = 10;
         boolean headless = true;
         boolean fresh = false;
+        boolean email = false;
+        boolean schedule = false;
+        boolean testEmail = false;
+        String shops = null;
+        boolean whiskyFunUpdate = true;
         for (int i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--workbook" -> workbookArg = args[++i];
@@ -58,11 +91,47 @@ public final class App {
                 case "--delay" -> delay = Integer.parseInt(args[++i]);
                 case "--show-browser" -> headless = false;
                 case "--fresh" -> fresh = true;
+                case "--email" -> email = true;
+                case "--schedule" -> schedule = true;
+                case "--test-email" -> testEmail = true;
+                case "--shops" -> shops = args[++i];
+                case "--no-whiskyfun-update" -> whiskyFunUpdate = false;
                 default -> throw new IllegalArgumentException("unknown option " + args[i]);
             }
         }
         if (delay < 10) {
             throw new IllegalArgumentException("--delay below the sites' robots.txt crawl delay of 10 s");
+        }
+
+        if (shops != null && out.getFileName().toString().equals(OUTPUT)) {
+            out = Path.of(ShopRun.OUTPUT).toAbsolutePath();
+        }
+        List<AuctionSite> siteList = sites.stream().map(App::site).toList();
+        if (schedule) {
+            schedule(siteList, headless, delay);
+            return;
+        }
+        Mailer mailer = null;
+        String mailError = null;
+        if (email || testEmail) {
+            try {
+                mailer = Mailer.load(Path.of("").toAbsolutePath());
+                log("results will be e-mailed to " + mailer.recipients());
+            } catch (IllegalStateException e) {
+                if (testEmail) {
+                    log("ERROR: " + e.getMessage());
+                    System.exit(RunScheduler.EXIT_CONFIG_ERROR);
+                }
+                // still collect and write the CSV; the run ends with the configuration error
+                mailError = e.getMessage();
+                log("WARNING: " + mailError + "; the results will only be written to the CSV");
+            }
+        }
+        if (testEmail) {
+            mailer.send("Whisky Auction Matcher: test e-mail", "The e-mail settings of the Whisky Auction Matcher work.",
+                    List.of());
+            log("test e-mail sent to " + mailer.recipients());
+            return;
         }
 
         // 1. workbook
@@ -78,19 +147,31 @@ public final class App {
         log(String.format("workbook: %d records (sheet rows 2–%d, %d empty), %d hyperlinks, %d indexed; %d ms, heap %d MB",
                 wb.records().size(), wb.lastSheetRow(), wb.emptyRows(), wb.hyperlinks(), index.size(),
                 (System.nanoTime() - t) / 1_000_000, usedMb()));
+        List<WhiskyRecord> wfNotes = new WhiskyFunIndex(Path.of(".whiskyfun").toAbsolutePath(),
+                new WebClient(Duration.ofSeconds(2), false), App::log).load(whiskyFunUpdate);
+        DatabaseIndex wfIndex = new DatabaseIndex(wfNotes);
+        Matcher wfMatcher = new Matcher(wfIndex);
+        log("WhiskyFun: " + wfNotes.size() + " scored notes, " + wfIndex.size() + " indexed");
+        if (shops != null) {
+            boolean ok = new ShopRun(App::log).run(shops, index, wfIndex, out);
+            if (!ok) {
+                System.exit(2);
+            }
+            return;
+        }
+
+        Credentials credentials = Credentials.load();
+        log(credentials == null ? "no credentials configured: browsing the sites anonymously"
+                : "logging in to the sites as " + credentials.username());
 
         // 2. collection
         BrowserAuctionCollector.Options opt = new BrowserAuctionCollector.Options(headless, Duration.ofSeconds(delay),
-                limit, fresh, Path.of(".checkpoint").toAbsolutePath(), AuctionFilter.DEFAULT, App::log);
+                limit, fresh, Path.of(".checkpoint").toAbsolutePath(), AuctionFilter.DEFAULT, credentials, App::log);
         // The crawl delay is per host and each site has its own browser and pacer, so the sites are collected in
         // parallel: wall time is that of the slowest site instead of the sum of all of them.
         List<BrowserAuctionCollector> collectors = new ArrayList<>();
-        for (String s : sites) {
-            collectors.add(switch (s.trim()) {
-                case "whiskyauction" -> new WhiskyAuctionCollector(opt);
-                case "rcaauction" -> new RcaAuctionCollector(opt);
-                default -> throw new IllegalArgumentException("unknown site " + s);
-            });
+        for (AuctionSite s : siteList) {
+            collectors.add(s == AuctionSite.WHISKY_AUCTION ? new WhiskyAuctionCollector(opt) : new RcaAuctionCollector(opt));
         }
         List<CollectionResult> results = new ArrayList<>();
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -106,6 +187,7 @@ public final class App {
 
         // 3. filter, match, export
         List<CsvExporter.Row> rows = new ArrayList<>();
+        List<String> matchedLines = new ArrayList<>();
         List<String> summary = new ArrayList<>();
         boolean complete = true;
         int totalQualifying = 0;
@@ -120,7 +202,8 @@ public final class App {
                     continue;
                 }
                 qualifying++;
-                Matcher.Result m = matcher.match(lot);
+                SpiritType type = SpiritType.of(lot.field("Category"));
+                Matcher.Result m = (type != null && type.ratedByWhiskyFun() ? wfMatcher : matcher).match(lot);
                 switch (m.status()) {
                     case MATCH -> {
                         matched++;
@@ -132,6 +215,10 @@ public final class App {
                     case NO_MATCH -> unmatched++;
                 }
                 rows.add(new CsvExporter.Row(lot.url(), m.matched(), m.matched() ? m.rating() : null));
+                if (m.matched()) {
+                    matchedLines.add(lot.url() + "  rating " + (m.rating() == null ? "–" : m.rating())
+                            + (lot.currentBid() == null ? "" : "  bid " + lot.currentBid() + " EUR"));
+                }
             }
             totalQualifying += qualifying;
             totalMatched += matched;
@@ -164,6 +251,21 @@ public final class App {
         log(String.format("run time %s, heap %d MB", Duration.ofNanos(System.nanoTime() - started).withNanos(0), usedMb()));
         if (complete) {
             log("COMPLETE: every listed lot of every site was processed");
+            if (mailError != null) {
+                log("ERROR: results not e-mailed: " + mailError);
+                System.exit(RunScheduler.EXIT_CONFIG_ERROR);
+            }
+            if (mailer != null) {
+                try {
+                    mailer.send(subject(results, totalMatched, totalQualifying),
+                            body(summary, matchedLines), List.of(out));
+                    log("results e-mailed to " + mailer.recipients());
+                } catch (Exception e) {
+                    // the checkpoint is kept, so the rerun (systemd restarts it) is quick and sends again
+                    log("ERROR: e-mail not sent: " + e);
+                    System.exit(3);
+                }
+            }
             for (String s : sites) {
                 java.nio.file.Files.deleteIfExists(opt.checkpointDir().resolve(s.trim() + ".tsv"));
             }
@@ -171,6 +273,54 @@ public final class App {
             log("INCOMPLETE: see FAILED/ERROR/PARTIAL lines above; rerun to resume from the checkpoint");
             System.exit(2);
         }
+    }
+
+    private static AuctionSite site(String id) {
+        return switch (id.trim()) {
+            case "whiskyauction" -> AuctionSite.WHISKY_AUCTION;
+            case "rcaauction" -> AuctionSite.RCA_AUCTION;
+            default -> throw new IllegalArgumentException("unknown site " + id);
+        };
+    }
+
+    /** Reads each site's auction calendar and schedules a run {@value RunScheduler#LEAD_DAYS} days before each closing. */
+    private static void schedule(List<AuctionSite> sites, boolean headless, int delay) throws Exception {
+        boolean email;
+        try {
+            log("scheduled runs will e-mail the results to " + Mailer.load(Path.of("").toAbsolutePath()).recipients());
+            email = true;
+        } catch (IllegalStateException e) {
+            log("scheduled runs will not send e-mail (" + e.getMessage() + ")");
+            email = false;
+        }
+        RunScheduler scheduler = new RunScheduler(Path.of(""), RunScheduler.defaultUnitDir(), email, App::log);
+        try (BrowserSession session = new BrowserSession(headless, Duration.ofSeconds(delay)).start()) {
+            for (AuctionSite site : sites) {
+                List<AuctionClosing> closings = new CalendarPage(session.driver(), session.pacer(), site).open().closings();
+                log(site.displayName() + " calendar: closings " + closings.stream()
+                        .map(c -> c.auction() + " " + c.date()).toList());
+                scheduler.install(site, closings, LocalDateTime.now());
+            }
+        }
+    }
+
+    private static String subject(List<CollectionResult> results, int matched, int qualifying) {
+        StringBuilder sb = new StringBuilder("Whisky auction matches: ");
+        for (int i = 0; i < results.size(); i++) {
+            CollectionResult r = results.get(i);
+            sb.append(i == 0 ? "" : ", ").append(r.site.displayName())
+                    .append(r.auctionCloses == null ? "" : " (closes " + r.auctionCloses + ")");
+        }
+        return sb.append(" — ").append(matched).append(" matched of ").append(qualifying).append(" lots").toString();
+    }
+
+    private static String body(List<String> summary, List<String> matchedLines) {
+        StringBuilder sb = new StringBuilder("Lots with a bid of at most 120 EUR and 46–100 % vol, matched against the "
+                + "Whiskybase workbook. The full list is attached as CSV.\n\n");
+        summary.forEach(l -> sb.append(l).append('\n'));
+        sb.append("\nMatched lots (").append(matchedLines.size()).append("):\n");
+        matchedLines.forEach(l -> sb.append(l).append('\n'));
+        return sb.toString();
     }
 
     private static long usedMb() {

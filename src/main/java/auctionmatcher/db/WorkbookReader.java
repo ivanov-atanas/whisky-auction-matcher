@@ -201,7 +201,7 @@ public final class WorkbookReader {
             String b = blankToNull(raw[1]);
             WhiskyRecord r = new WhiskyRecord(row, a, b, raw[2], Values.workbookInt(raw[2]), raw[3],
                     Strength.parseWorkbook(raw[3]), raw[4], Values.sizeMl(raw[4]), raw[5], Values.workbookInt(raw[5]),
-                    raw[6], gShown, raw[7], raw[8], raw[9], raw[10], null, null);
+                    raw[6], gShown, raw[7], raw[8], raw[9], raw[10], null, null, null, null);
             indexByRow.put(row, records.size());
             records.add(r);
         }

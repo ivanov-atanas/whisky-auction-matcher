@@ -30,6 +30,29 @@ public final class Values {
         return out;
     }
 
+    /** "Lot 70", "Lot no 84", "LOT 96", "Lot n°84", "LOT88/2022": the year of a brandy lot. */
+    private static final Pattern LOT_YEAR = Pattern.compile(
+            "(?i)(?<![\\p{L}])lot\\s*(?:n[°ºo]\\.?\\s*|nr\\.?\\s*|no\\.?\\s*|#\\s*)?(\\d{4}|\\d{2})(?!\\d)");
+
+    /**
+     * The year a cognac or armagnac "lot" names (the harvest; the distillation usually follows a year later), or
+     * null. Two-digit lots are 19xx unless they lie within this century so far.
+     */
+    public static Integer lotYear(String s) {
+        if (s == null) {
+            return null;
+        }
+        Matcher m = LOT_YEAR.matcher(s);
+        if (!m.find()) {
+            return null;
+        }
+        int v = Integer.parseInt(m.group(1));
+        if (m.group(1).length() == 2) {
+            v += v <= java.time.Year.now().getValue() % 100 ? 2000 : 1900;
+        }
+        return v >= 1800 && v <= java.time.Year.now().getValue() ? v : null;
+    }
+
     /** The single year of a date text, or null when absent or when several different years are stated. */
     public static Integer singleYear(String s) {
         Set<Integer> y = years(s);

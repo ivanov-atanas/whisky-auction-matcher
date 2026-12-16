@@ -50,6 +50,28 @@ public final class Normalizer {
         return out;
     }
 
+    /** Words a name may start with or not: "The Glenlivet"/"Glenlivet", "Maison Aurian"/"Aurian",
+     * "Domaine Lous Pibous"/"Lous Pibous". */
+    public static final Set<String> SKIPPABLE_LEAD = Set.of("the", "maison", "domaine");
+
+    /** Words after which the lead word is part of the name: "Domaine de Baraillon" stays whole. */
+    private static final Set<String> NAME_PARTICLES = Set.of("de", "du", "des", "d", "la", "le", "les");
+
+    /** 1 when a token list starts with a skippable word followed by more (not by "de", "du"...), else 0. */
+    public static int leadSkip(List<String> normalizedTokens) {
+        return normalizedTokens.size() > 1 && SKIPPABLE_LEAD.contains(normalizedTokens.getFirst())
+                && !NAME_PARTICLES.contains(normalizedTokens.get(1)) ? 1 : 0;
+    }
+
+    /** The normalized name without a skippable lead word ({@link #leadSkip}). */
+    public static String stripLead(String normalized) {
+        if (normalized == null || normalized.isEmpty()) {
+            return normalized;
+        }
+        List<String> t = List.of(normalized.split(" "));
+        return leadSkip(t) == 1 ? String.join(" ", t.subList(1, t.size())) : normalized;
+    }
+
     /** Leading "the" is dropped so that "The Glenlivet" and "Glenlivet" share a key. */
     public static String stripLeadingThe(String normalized) {
         return normalized.startsWith("the ") ? normalized.substring(4) : normalized;

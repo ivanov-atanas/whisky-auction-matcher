@@ -20,7 +20,11 @@ public final class DatabaseIndex {
     }
 
     private final Map<BigDecimal, Map<String, List<Entry>>> byStrength = new HashMap<>();
+    /** Normalized leading words (1–4, letters only, without "the") of every name: the brands and distilleries. */
+    private final java.util.Set<String> prefixes = new java.util.HashSet<>();
     private final int size;
+    /** In how many names each normalized word occurs: rare words identify a bottling, common ones do not. */
+    private final Map<String, Integer> documentFrequency = new HashMap<>();
 
     public DatabaseIndex(List<WhiskyRecord> records) {
         int n = 0;
@@ -45,8 +49,19 @@ public final class DatabaseIndex {
             all.addAll(Normalizer.tokens(r.nameA()));
             all.addAll(Normalizer.tokens(r.extraGShown()));
             Entry e = new Entry(r, List.copyOf(orig), List.copyOf(norm), String.join(" ", norm), List.copyOf(all));
-            int first = norm.getFirst().equals("the") && norm.size() > 1 ? 1 : 0;
-            byStrength.computeIfAbsent(r.strength(), k -> new HashMap<>())
+            int first = Normalizer.leadSkip(norm);
+            StringBuilder prefix = new StringBuilder();
+            for (int i = first; i < Math.min(norm.size(), first + 4); i++) {
+                if (!norm.get(i).chars().allMatch(Character::isLetter)) {
+                    break;
+                }
+                prefix.append(prefix.isEmpty() ? "" : " ").append(norm.get(i));
+                prefixes.add(prefix.toString());
+            }
+            for (String t : new java.util.HashSet<>(all)) {
+                documentFrequency.merge(t, 1, Integer::sum);
+            }
+            byStrength.computeIfAbsent(r.strength().stripTrailingZeros(), k -> new HashMap<>())
                     .computeIfAbsent(norm.get(first), k -> new ArrayList<>()).add(e);
             n++;
         }
@@ -55,11 +70,37 @@ public final class DatabaseIndex {
 
     /** Rows with exactly this strength whose name starts with the given (normalized) first word. */
     public List<Entry> candidates(BigDecimal strength, String firstWord) {
-        Map<String, List<Entry>> m = byStrength.get(strength);
+        Map<String, List<Entry>> m = strength == null ? null : byStrength.get(strength.stripTrailingZeros());
         if (m == null) {
             return List.of();
         }
         return m.getOrDefault(firstWord, List.of());
+    }
+
+    /** All rows of exactly this strength, by the first word of their name. */
+    public Map<String, List<Entry>> byFirstWord(BigDecimal strength) {
+        Map<String, List<Entry>> m = strength == null ? null : byStrength.get(strength.stripTrailingZeros());
+        return m == null ? Map.of() : m;
+    }
+
+    /** Inverse document frequency of a normalized word: high for rare words, low for "single", "malt", "cask". */
+    public double idf(String token) {
+        return Math.log((size + 1.0) / (1.0 + documentFrequency.getOrDefault(token, 0)));
+    }
+
+    /** A word in at most one name in a thousand (and at least in a few, for small indexes): a name, not a term. */
+    public boolean rare(String token) {
+        return documentFrequency.getOrDefault(token, 0) <= Math.max(3, size / 1000);
+    }
+
+    /** A word in more than one name in two hundred ("scotch", "speyside", "single"): no producer's name. */
+    public boolean common(String token) {
+        return documentFrequency.getOrDefault(token, 0) > Math.max(3, size / 200);
+    }
+
+    /** True when some name starts with these normalized words. */
+    public boolean isNamePrefix(String normalizedWords) {
+        return prefixes.contains(normalizedWords);
     }
 
     public int size() {
