@@ -7,6 +7,8 @@ import org.jsoup.nodes.Node;
 import org.jsoup.nodes.TextNode;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,6 +105,30 @@ public final class PageParsers {
                     bid, null, at, fields));
         }
         return out;
+    }
+
+    /** One "auction closing" entry of the site's auction calendar, e.g. 2027-01 closing on 2027-01-09. */
+    public record AuctionClosing(String auction, LocalDate date) {
+    }
+
+    /**
+     * The "auction closing" days of the auction calendar ({@code /calendar}), in date order: the day cells of the
+     * month tables carry class {@code calendar_end_date} and the date in {@code data-calendar-date}.
+     */
+    public static List<AuctionClosing> auctionClosings(String html) {
+        Document doc = Jsoup.parse(html);
+        Map<LocalDate, AuctionClosing> byDate = new java.util.TreeMap<>();
+        for (Element td : doc.select("td.calendar_end_date[data-calendar-date]")) {
+            LocalDate date;
+            try {
+                date = LocalDate.parse(td.attr("data-calendar-date"));
+            } catch (DateTimeParseException e) {
+                throw new StructureException("calendar: unreadable date '" + td.attr("data-calendar-date") + "'");
+            }
+            Element name = td.selectFirst("b");
+            byDate.putIfAbsent(date, new AuctionClosing(name == null ? "" : name.text().trim(), date));
+        }
+        return List.copyOf(byDate.values());
     }
 
     /** The "N items on this page." footer of the text listing, or -1 when absent. */

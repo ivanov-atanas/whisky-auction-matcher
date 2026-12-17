@@ -5,6 +5,7 @@ import auctionmatcher.auction.PageParsers;
 import auctionmatcher.browser.Pacer;
 import auctionmatcher.browser.PageStructureException;
 import auctionmatcher.pipeline.AuctionFilter;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.support.FindBy;
@@ -65,9 +66,6 @@ public class AuctionBrowserPage extends BasePage {
     @FindBy(xpath = "//*[@id=\"f_result_to\"]")
     private List<WebElement> filterControls;
 
-    @FindBy(css = ".eu-cookie-compliance-banner button.decline-button")
-    private List<WebElement> cookieDecline;
-
     private final AuctionSite site;
     private String windowHandle;
 
@@ -86,6 +84,9 @@ public class AuctionBrowserPage extends BasePage {
     public AuctionBrowserPage attach() {
         windowHandle = driver.getWindowHandle();
         waitUntil(() -> present(filterControls), 60, "filter controls (f_result_to) not found");
+        // the session loads pages EAGER; this AJAX page may bind its filter handlers on window load
+        waitUntil(() -> "complete".equals(((JavascriptExecutor) driver).executeScript("return document.readyState")),
+                60, "auction browser did not finish loading");
         declineCookies();
         return this;
     }
@@ -213,13 +214,6 @@ public class AuctionBrowserPage extends BasePage {
     }
 
     // ---- internals -----------------------------------------------------------------------------------------------
-
-    private void declineCookies() {
-        if (displayed(cookieDecline)) {
-            cookieDecline.getFirst().click();
-            sleep(Duration.ofSeconds(1));
-        }
-    }
 
     private void expand(WebElement section, WebElement input) {
         if (!input.isDisplayed()) {

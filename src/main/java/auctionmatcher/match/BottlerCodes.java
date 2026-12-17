@@ -24,6 +24,7 @@ public final class BottlerCodes {
             Map.entry("mos", List.of("malts", "scotland")),
             Map.entry("twa", List.of("whisky", "agency")),
             Map.entry("eld", List.of("elixir")),
+            Map.entry("sms", List.of("elixir")), // The Single Malts of Scotland, Elixir Distillers' range
             Map.entry("tbwc", List.of("boutique")),
             Map.entry("lmdw", List.of("maison", "whisky")),
             Map.entry("mm", List.of("murray", "mcdavid")),
@@ -43,7 +44,32 @@ public final class BottlerCodes {
             Map.entry("kb", List.of("kingsbury")),
             Map.entry("vm", List.of("vintage", "malt", "whisky")));
 
+    /** Former or trading names under which a code's bottler also appears. */
+    private static final Map<String, List<List<String>>> ALSO = Map.of(
+            "eld", List.of(List.of("speciality", "drinks")),
+            "sms", List.of(List.of("speciality", "drinks")));
+
+    private static final java.util.Set<String> COMPANY_WORDS = java.util.Set.of("co", "ltd", "limited", "company", "and",
+            "the", "whisky", "whiskies", "scotch", "malt", "spirits", "gmbh", "inc", "llc", "sa", "bv", "of", "de");
+
     private BottlerCodes() {
+    }
+
+    /** WhiskyFun's "OB" (official bottling) and its variants. */
+    public static boolean isOfficialMarker(String bottler) {
+        String n = Normalizer.normalize(bottler);
+        return n.equals("ob") || n.startsWith("ob ") || n.equals("official bottling") || n.equals("original bottling");
+    }
+
+    /** The words of a bottler name that identify it ("Douglas Laing & Co." -> douglas, laing). */
+    public static List<String> significantWords(String bottler) {
+        List<String> out = new ArrayList<>();
+        for (String w : Normalizer.tokens(bottler)) {
+            if (!COMPANY_WORDS.contains(w) && !Normalizer.STOPWORDS.contains(w)) {
+                out.add(w);
+            }
+        }
+        return out;
     }
 
     /** True for tokens like "DL", "GM", "SMWS", "WSla", "3R" in their original case. */
@@ -80,6 +106,14 @@ public final class BottlerCodes {
         if (need != null && words.containsAll(need)) {
             return true;
         }
+        for (List<String> alt : ALSO.getOrDefault(c, List.of())) {
+            if (words.containsAll(alt)) {
+                return true;
+            }
+        }
+        if (abbreviates(code, words)) {
+            return true;
+        }
         StringBuilder initials = new StringBuilder();
         List<String> significant = new ArrayList<>();
         for (String w : words) {
@@ -89,6 +123,33 @@ public final class BottlerCodes {
             }
         }
         return significant.size() >= 2 && c.length() >= 2 && initials.toString().startsWith(c);
+    }
+
+    /**
+     * A code made of letters of the bottler's first significant word, in order and starting with its first letter:
+     * "Sb" = Sansibar(-Whisky.com), "Lb" = Lombard, "ChWh" = Chorltonwhisky(.co.uk). Two capitals in a row must
+     * not both come from one short word ("DL" is not "Dalmore").
+     */
+    static boolean abbreviates(String code, List<String> bottlerWords) {
+        String c = code.toLowerCase(java.util.Locale.ROOT);
+        if (c.length() < 2 || !c.chars().allMatch(Character::isLetter)) {
+            return false;
+        }
+        String first = bottlerWords.stream()
+                .filter(w -> !COMPANY_WORDS.contains(w) && !Normalizer.STOPWORDS.contains(w)).findFirst().orElse("");
+        if (first.length() < 4 || first.charAt(0) != c.charAt(0)) {
+            return false;
+        }
+        int at = 1;
+        for (int i = 1; i < c.length(); i++) {
+            at = first.indexOf(c.charAt(i), at);
+            if (at < 0) {
+                return false;
+            }
+            at++;
+        }
+        // an all-capital two-letter code ("DL", "GM") is the initials of two words, not letters of one
+        return !(code.length() == 2 && code.equals(code.toUpperCase(java.util.Locale.ROOT)));
     }
 
     /** Auction bottler text that denotes an official (distillery) bottling. */

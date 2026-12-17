@@ -39,3 +39,19 @@ auction_whisky_matches.csv
 .idea/shelf/
 .idea/usage.statistics.xml
 .idea/dictionaries/
+
+### Secrets (never commit) ###
+wac-credentials.properties
+
+# E-mail results: recipient list and SMTP settings (contain addresses and a password)
+email-recipients.txt
+mail.properties
+
+# Local caches
+.whiskyfun/
+.shops/
+
+# Shop check output
+shop_spirit_matches.csv
+shop_spirit_matches.csv.tmp
+auction_whisky_matches_*.csv

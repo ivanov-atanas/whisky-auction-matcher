@@ -1,7 +1,9 @@
 package auctionmatcher.pages;
 
+import auctionmatcher.browser.LoggedOutException;
 import auctionmatcher.browser.Pacer;
 import auctionmatcher.browser.Waits;
+import org.openqa.selenium.By;
 import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
@@ -37,12 +39,22 @@ public abstract class BasePage {
         checkNotLoggedOut();
     }
 
-    /** No login is performed; a redirect to the login form means the site started to require one. */
+    /** A redirect to the login form means the login session expired (or the site started to require one). */
     protected void checkNotLoggedOut() {
         String u = driver.getCurrentUrl();
         if (u != null && (u.contains("/user/login") || u.contains("/user/password"))) {
-            throw new IllegalStateException("redirected to the login page (" + u + "); the session expired or "
+            throw new LoggedOutException("redirected to the login page (" + u + "); the session expired or "
                     + "the site now requires authentication");
+        }
+    }
+
+    /** Declines the cookie banner if it is shown. */
+    protected void declineCookies() {
+        List<WebElement> decline = driver.findElements(
+                By.cssSelector(".eu-cookie-compliance-banner button.decline-button"));
+        if (displayed(decline)) {
+            decline.getFirst().click();
+            sleep(Duration.ofSeconds(1));
         }
     }
 
