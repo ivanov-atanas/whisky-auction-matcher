@@ -4,7 +4,6 @@ import auctionmatcher.auction.AuctionSite;
 import auctionmatcher.browser.Credentials;
 import auctionmatcher.browser.LoginFailedException;
 import auctionmatcher.browser.Pacer;
-import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.WindowType;
@@ -65,12 +64,5 @@ public class LoginPage extends BasePage {
             driver.close();
             driver.switchTo().window(origin);
         }
-    }
-
-    /** Drupal publishes the user id of the session in drupalSettings; 0 is anonymous. */
-    private boolean isLoggedIn() {
-        Object uid = ((JavascriptExecutor) driver).executeScript(
-                "return (window.drupalSettings && drupalSettings.user) ? String(drupalSettings.user.uid) : null");
-        return uid != null && !"0".equals(uid);
     }
 }

@@ -48,6 +48,13 @@ public abstract class BasePage {
         }
     }
 
+    /** Drupal publishes the user id of the session in drupalSettings; 0 is anonymous. */
+    protected boolean isLoggedIn() {
+        Object uid = ((JavascriptExecutor) driver).executeScript(
+                "return (window.drupalSettings && drupalSettings.user) ? String(drupalSettings.user.uid) : null");
+        return uid != null && !"0".equals(uid);
+    }
+
     /** Declines the cookie banner if it is shown. */
     protected void declineCookies() {
         List<WebElement> decline = driver.findElements(

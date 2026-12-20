@@ -10,15 +10,19 @@ import java.util.List;
 
 /**
  * Writes auction_whisky_matches.csv: UTF-8, RFC 4180 quoting, columns Auction URL, Match, Review, Bottler, Distilled,
- * Bottled, Current bid (EUR). Bottler and years are the lot's own details from its item page; the bid is the one shown
- * when the item page was read.
+ * Bottled, Current bid (EUR), Watchlist. Bottler and years are the lot's own details from its item page; the bid is the
+ * one shown when the item page was read. Watchlist is Added / Already on / Failed for matched lots rated 88 or more,
+ * empty for the rest.
  */
 public final class CsvExporter {
     public static final List<String> HEADER = List.of("Auction URL", "Match", "Review", "Bottler", "Distilled",
-            "Bottled", "Current bid (EUR)");
+            "Bottled", "Current bid (EUR)", "Watchlist");
 
     public record Row(String url, boolean match, String review, String bottler, String distilled, String bottled,
-                      Integer currentBid) {
+                      Integer currentBid, String watchlist) {
+        public Row withWatchlist(String status) {
+            return new Row(url, match, review, bottler, distilled, bottled, currentBid, status);
+        }
     }
 
     private CsvExporter() {
@@ -32,7 +36,7 @@ public final class CsvExporter {
             for (Row r : rows) {
                 line(w, List.of(r.url(), r.match() ? "Yes" : "No", orEmpty(r.review()), orEmpty(r.bottler()),
                         orEmpty(r.distilled()), orEmpty(r.bottled()),
-                        r.currentBid() == null ? "" : r.currentBid().toString()));
+                        r.currentBid() == null ? "" : r.currentBid().toString(), orEmpty(r.watchlist())));
             }
         }
         Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);

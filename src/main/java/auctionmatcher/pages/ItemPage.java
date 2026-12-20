@@ -3,7 +3,9 @@ package auctionmatcher.pages;
 import auctionmatcher.auction.AuctionItem;
 import auctionmatcher.auction.AuctionSite;
 import auctionmatcher.auction.PageParsers;
+import auctionmatcher.browser.LoggedOutException;
 import auctionmatcher.browser.Pacer;
+import auctionmatcher.browser.PageStructureException;
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.WebElement;
 import org.openqa.selenium.WindowType;
@@ -19,6 +21,16 @@ import java.util.List;
 public class ItemPage extends BasePage implements AutoCloseable {
     @FindBy(css = "table.detailpage-detaildata")
     private List<WebElement> detailTable;
+
+    /**
+     * The detail page's Watchlist button of a logged-in session: a Drupal AJAX link to
+     * {@code /collections/addJson/watchlist/0/<id>} while the lot is not on the watchlist, and to
+     * {@code .../removeJson/...} once it is (the site's modifycollectionbutton-command.js swaps it after a click).
+     */
+    @FindBy(css = "[id^='detailpage-cbutton-watchlist-'] > a")
+    private List<WebElement> watchlistLink;
+
+    public enum WatchlistState { ON, OFF, UNAVAILABLE }
 
     private final String returnTo;
     private final String url;
@@ -50,6 +62,46 @@ public class ItemPage extends BasePage implements AutoCloseable {
     /** Parses the loaded lot; the bid is the one shown at this moment. */
     public AuctionItem read(AuctionSite site, String auctionId) {
         return PageParsers.itemPage(site.id(), auctionId, url, source(), Instant.now());
+    }
+
+    /** Whether the lot is on the logged-in user's watchlist, judged by the button's link. */
+    public WatchlistState watchlistState() {
+        if (!present(watchlistLink)) {
+            return WatchlistState.UNAVAILABLE;
+        }
+        String href = watchlistLink.getFirst().getAttribute("href");
+        if (href == null) {
+            return WatchlistState.UNAVAILABLE;
+        }
+        if (href.contains("/removeJson/watchlist/")) {
+            return WatchlistState.ON;
+        }
+        return href.contains("/addJson/watchlist/") ? WatchlistState.OFF : WatchlistState.UNAVAILABLE;
+    }
+
+    /**
+     * Puts the lot on the watchlist. Never clicks a lot that is already on it (the same button would remove it).
+     * Returns true when it was added now, false when it already was on the watchlist.
+     */
+    public boolean addToWatchlist() {
+        if (!isLoggedIn()) {
+            throw new LoggedOutException("not logged in on " + url + ": the watchlist needs a login");
+        }
+        WatchlistState state = watchlistState();
+        if (state == WatchlistState.ON) {
+            return false;
+        }
+        if (state != WatchlistState.OFF) {
+            throw new PageStructureException("watchlist button not found on " + url);
+        }
+        WebElement link = watchlistLink.getFirst();
+        // a click before Drupal has attached its AJAX behaviour would open the JSON endpoint as a page
+        waitUntil(() -> String.valueOf(link.getAttribute("data-once")).contains("ajax"), 30,
+                "watchlist button of " + url + " never became active");
+        pacedClick(link);
+        waitUntil(() -> watchlistState() == WatchlistState.ON, 45,
+                "the site did not confirm that " + url + " is on the watchlist");
+        return true;
     }
 
     @Override

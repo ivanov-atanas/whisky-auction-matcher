@@ -6,6 +6,7 @@ import auctionmatcher.auction.CollectionResult;
 import auctionmatcher.auction.RcaAuctionCollector;
 import auctionmatcher.auction.WhiskyAuctionCollector;
 import auctionmatcher.auction.AuctionSite;
+import auctionmatcher.auction.WatchlistAdder;
 import auctionmatcher.auction.PageParsers.AuctionClosing;
 import auctionmatcher.browser.BrowserSession;
 import auctionmatcher.browser.Credentials;
@@ -31,7 +32,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -48,6 +52,9 @@ import java.util.concurrent.Future;
  * --no-whiskyfun-update (use the local WhiskyFun copy as it is)
  * <p>
  * Rum, cognac and armagnac lots (by their auction category) are rated by WhiskyFun, whiskies by the workbook.
+ * <p>
+ * With a login configured, every run puts the matched lots rated 88 or more on that account's watchlist of their site
+ * (see {@link WatchlistAdder}); the CSV's Watchlist column says what happened to each.
  * <pre>
  * mvn -q compile exec:java -Dexec.args="--shops all"        # the 33 shops, products of 46–100 % vol
  * mvn -q compile exec:java -Dexec.args="--shops whisky.bg,drinkme.bg --out x.csv"
@@ -188,6 +195,8 @@ public final class App {
 
         // 3. filter, match, export
         List<CsvExporter.Row> rows = new ArrayList<>();
+        Map<String, Integer> rowOfLot = new HashMap<>(); // site:itemId -> index in rows
+        Map<AuctionSite, List<String>> toWatch = new LinkedHashMap<>();
         List<String> matchedLines = new ArrayList<>();
         List<String> summary = new ArrayList<>();
         boolean complete = true;
@@ -217,8 +226,12 @@ public final class App {
                 }
                 String distilled = year(lot.field("Distilled date"));
                 String bottled = year(lot.field("Bottled date"));
+                rowOfLot.put(r.site.id() + ":" + lot.itemId(), rows.size());
                 rows.add(new CsvExporter.Row(lot.url(), m.matched(), m.matched() ? m.rating() : null, lot.bottler(),
-                        distilled, bottled, lot.currentBid()));
+                        distilled, bottled, lot.currentBid(), null));
+                if (m.matched() && WatchlistAdder.qualifies(m.rating())) {
+                    toWatch.computeIfAbsent(r.site, k -> new ArrayList<>()).add(lot.itemId());
+                }
                 if (m.matched()) {
                     matchedLines.add(lot.url() + "  rating " + (m.rating() == null ? "–" : m.rating())
                             + "  bottler " + (lot.bottler() == null ? "–" : lot.bottler())
@@ -249,6 +262,7 @@ public final class App {
                 summary.add("    PARTIAL: --limit " + limit + " lots per site");
             }
         }
+        summary.addAll(watchlist(toWatch, rows, rowOfLot, credentials, headless, delay, opt.checkpointDir()));
         CsvExporter.write(out, rows);
 
         log("collected " + LocalDateTime.now().format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
@@ -280,6 +294,49 @@ public final class App {
             log("INCOMPLETE: see FAILED/ERROR/PARTIAL lines above; rerun to resume from the checkpoint");
             System.exit(2);
         }
+    }
+
+    /**
+     * Puts the matched lots rated 88+ on the account's watchlist, both sites in parallel; fills the rows' Watchlist
+     * column and returns summary lines. Failures are reported, but do not make the run incomplete.
+     */
+    private static List<String> watchlist(Map<AuctionSite, List<String>> toWatch, List<CsvExporter.Row> rows,
+                                          Map<String, Integer> rowOfLot, Credentials credentials, boolean headless,
+                                          int delay, Path dir) throws Exception {
+        List<String> lines = new ArrayList<>();
+        int candidates = toWatch.values().stream().mapToInt(List::size).sum();
+        if (candidates == 0) {
+            return lines;
+        }
+        if (credentials == null) {
+            lines.add("watchlist: " + candidates + " lots rated " + WatchlistAdder.MIN_RATING
+                    + "+ not added: no login configured");
+            return lines;
+        }
+        WatchlistAdder adder = new WatchlistAdder(headless, Duration.ofSeconds(delay), credentials, dir, App::log);
+        Map<AuctionSite, Future<Map<String, WatchlistAdder.Status>>> running = new LinkedHashMap<>();
+        try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            toWatch.forEach((site, ids) -> running.put(site, pool.submit(() -> adder.add(site, ids))));
+            for (var e : running.entrySet()) {
+                Map<String, WatchlistAdder.Status> status = e.getValue().get();
+                int added = 0, already = 0, failed = 0;
+                for (var st : status.entrySet()) {
+                    Integer i = rowOfLot.get(e.getKey().id() + ":" + st.getKey());
+                    if (i != null) {
+                        rows.set(i, rows.get(i).withWatchlist(st.getValue().label));
+                    }
+                    switch (st.getValue()) {
+                        case ADDED -> added++;
+                        case ALREADY_ON -> already++;
+                        case FAILED -> failed++;
+                    }
+                }
+                lines.add(String.format("%s  watchlist of %s (rating %s+): %d added, %d already on, %d failed",
+                        e.getKey().displayName(), credentials.username(), WatchlistAdder.MIN_RATING, added, already,
+                        failed));
+            }
+        }
+        return lines;
     }
 
     /** The year of a lot's date field ("August 1976" -> "1976"); the text as given when it holds no single year. */
