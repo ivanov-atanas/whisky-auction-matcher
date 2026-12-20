@@ -70,14 +70,17 @@ class PipelineTest {
     void csvIsUtf8AndEscaped() throws Exception {
         Path out = dir.resolve("auction_whisky_matches.csv");
         CsvExporter.write(out, List.of(
-                new CsvExporter.Row("https://www.whiskyauction.com/item/4971332", true, "93.22"),
-                new CsvExporter.Row("https://www.whiskyauction.com/item/1", true, null),
-                new CsvExporter.Row("https://x.test/item/2?a=1,b=\"ç\"", false, null)));
+                new CsvExporter.Row("https://www.whiskyauction.com/item/4971332", true, "93.22",
+                        "Douglas Laing & Co. Ltd.", "1976", "2000", 50),
+                new CsvExporter.Row("https://www.whiskyauction.com/item/1", true, null, "Original Bottling", null,
+                        "1990s", null),
+                new CsvExporter.Row("https://x.test/item/2?a=1,b=\"ç\"", false, null, "Cadenhead, Campbeltown", null,
+                        null, 120)));
         String s = Files.readString(out, StandardCharsets.UTF_8);
-        assertEquals("Auction URL,Match,Review\r\n"
-                + "https://www.whiskyauction.com/item/4971332,Yes,93.22\r\n"
-                + "https://www.whiskyauction.com/item/1,Yes,\r\n"
-                + "\"https://x.test/item/2?a=1,b=\"\"ç\"\"\",No,\r\n", s);
+        assertEquals("Auction URL,Match,Review,Bottler,Distilled,Bottled,Current bid (EUR)\r\n"
+                + "https://www.whiskyauction.com/item/4971332,Yes,93.22,Douglas Laing & Co. Ltd.,1976,2000,50\r\n"
+                + "https://www.whiskyauction.com/item/1,Yes,,Original Bottling,,1990s,\r\n"
+                + "\"https://x.test/item/2?a=1,b=\"\"ç\"\"\",No,,\"Cadenhead, Campbeltown\",,,120\r\n", s);
         assertFalse(Files.exists(dir.resolve("auction_whisky_matches.csv.tmp")));
     }
 

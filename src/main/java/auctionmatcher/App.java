@@ -23,6 +23,7 @@ import auctionmatcher.db.WorkbookReader;
 import auctionmatcher.match.Matcher;
 import auctionmatcher.pipeline.AuctionFilter;
 import auctionmatcher.pipeline.CsvExporter;
+import auctionmatcher.text.Values;
 
 import java.nio.file.Path;
 import java.time.Duration;
@@ -214,10 +215,16 @@ public final class App {
                     case AMBIGUOUS -> ambiguous++;
                     case NO_MATCH -> unmatched++;
                 }
-                rows.add(new CsvExporter.Row(lot.url(), m.matched(), m.matched() ? m.rating() : null));
+                String distilled = year(lot.field("Distilled date"));
+                String bottled = year(lot.field("Bottled date"));
+                rows.add(new CsvExporter.Row(lot.url(), m.matched(), m.matched() ? m.rating() : null, lot.bottler(),
+                        distilled, bottled, lot.currentBid()));
                 if (m.matched()) {
                     matchedLines.add(lot.url() + "  rating " + (m.rating() == null ? "–" : m.rating())
-                            + (lot.currentBid() == null ? "" : "  bid " + lot.currentBid() + " EUR"));
+                            + "  bottler " + (lot.bottler() == null ? "–" : lot.bottler())
+                            + "  distilled " + (distilled == null ? "–" : distilled)
+                            + "  bottled " + (bottled == null ? "–" : bottled)
+                            + "  bid " + (lot.currentBid() == null ? "–" : lot.currentBid() + " EUR"));
                 }
             }
             totalQualifying += qualifying;
@@ -273,6 +280,12 @@ public final class App {
             log("INCOMPLETE: see FAILED/ERROR/PARTIAL lines above; rerun to resume from the checkpoint");
             System.exit(2);
         }
+    }
+
+    /** The year of a lot's date field ("August 1976" -> "1976"); the text as given when it holds no single year. */
+    static String year(String date) {
+        Integer y = Values.singleYear(date);
+        return y != null ? y.toString() : date;
     }
 
     private static AuctionSite site(String id) {

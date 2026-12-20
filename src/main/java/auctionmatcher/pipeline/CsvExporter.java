@@ -8,11 +8,17 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 
-/** Writes auction_whisky_matches.csv: UTF-8, RFC 4180 quoting, columns Auction URL, Match, Review. */
+/**
+ * Writes auction_whisky_matches.csv: UTF-8, RFC 4180 quoting, columns Auction URL, Match, Review, Bottler, Distilled,
+ * Bottled, Current bid (EUR). Bottler and years are the lot's own details from its item page; the bid is the one shown
+ * when the item page was read.
+ */
 public final class CsvExporter {
-    public static final List<String> HEADER = List.of("Auction URL", "Match", "Review");
+    public static final List<String> HEADER = List.of("Auction URL", "Match", "Review", "Bottler", "Distilled",
+            "Bottled", "Current bid (EUR)");
 
-    public record Row(String url, boolean match, String review) {
+    public record Row(String url, boolean match, String review, String bottler, String distilled, String bottled,
+                      Integer currentBid) {
     }
 
     private CsvExporter() {
@@ -24,7 +30,9 @@ public final class CsvExporter {
         try (Writer w = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
             line(w, HEADER);
             for (Row r : rows) {
-                line(w, List.of(r.url(), r.match() ? "Yes" : "No", r.review() == null ? "" : r.review()));
+                line(w, List.of(r.url(), r.match() ? "Yes" : "No", orEmpty(r.review()), orEmpty(r.bottler()),
+                        orEmpty(r.distilled()), orEmpty(r.bottled()),
+                        r.currentBid() == null ? "" : r.currentBid().toString()));
             }
         }
         Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -38,6 +46,10 @@ public final class CsvExporter {
             w.write(escape(cells.get(i)));
         }
         w.write("\r\n");
+    }
+
+    private static String orEmpty(String s) {
+        return s == null ? "" : s;
     }
 
     static String escape(String s) {
