@@ -7,6 +7,7 @@ import auctionmatcher.auction.WatchlistAdder;
 import auctionmatcher.pipeline.AuctionFilter;
 import auctionmatcher.pipeline.Checkpoint;
 import auctionmatcher.pipeline.CsvExporter;
+import auctionmatcher.pipeline.ExcludedBrands;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -45,6 +46,26 @@ class PipelineTest {
         assertNotNull(f.rejection(lot("6", 50, "86 proof")));
         assertNotNull(f.rejection(lot("7", null, "50%")));
         assertNotNull(f.rejection(lot("8", 50, "43% vol. 46% vol.")));
+    }
+
+    @Test
+    void excludesUnwantedBrandsInEverySpelling() {
+        assertTrue(ExcludedBrands.excludes(named(Map.of("Distillery", "GlenDronach", "Bottler label", "Signatory"))));
+        assertTrue(ExcludedBrands.excludes(named(Map.of("Distillery", "Speyburn-Glenlivet"))));
+        assertTrue(ExcludedBrands.excludes(named(Map.of("Brandname", "The Glen Dronach"))));
+        assertTrue(ExcludedBrands.excludes(named(Map.of("Name", "Glendronach Parliament"))));
+        assertFalse(ExcludedBrands.excludes(named(Map.of("Distillery", "Glenfarclas"))));
+        assertFalse(ExcludedBrands.excludes(named(Map.of("Distillery", "BenRiach", "Name", "Glendronach casks"))));
+
+        assertTrue(ExcludedBrands.excludes("GLENDRONACH 15 YEARS+ GB 46% 0.700L"));
+        assertTrue(ExcludedBrands.excludes("Глендронах Пийтед Хайленд Сингъл Малц"));
+        assertTrue(ExcludedBrands.excludes("Уиски Спейбърн 10 годишно"));
+        assertFalse(ExcludedBrands.excludes("Speyside 12 Years Old"));
+        assertFalse(ExcludedBrands.excludes("Glendullan 15"));
+    }
+
+    private static AuctionItem named(Map<String, String> fields) {
+        return new AuctionItem("whiskyauction", "1", "1", "u", 50, null, Instant.EPOCH, fields);
     }
 
     @Test

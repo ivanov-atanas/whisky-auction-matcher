@@ -3,6 +3,7 @@ package auctionmatcher.shop;
 import auctionmatcher.db.DatabaseIndex;
 import auctionmatcher.match.Matcher;
 import auctionmatcher.match.ProductMatcher;
+import auctionmatcher.pipeline.ExcludedBrands;
 import auctionmatcher.web.WebClient;
 
 import java.io.IOException;
@@ -68,6 +69,7 @@ public final class ShopRun {
         for (ShopCollector.Result r : results) {
             int noAbv = 0;
             int outside = 0;
+            int excluded = 0;
             int qualifying = 0;
             int matched = 0;
             for (ShopProduct p : r.products()) {
@@ -77,6 +79,10 @@ public final class ShopRun {
                 }
                 if (p.abv().compareTo(MIN_ABV) < 0 || p.abv().compareTo(MAX_ABV) > 0) {
                     outside++;
+                    continue;
+                }
+                if (ExcludedBrands.excludes(p.name())) {
+                    excluded++;
                     continue;
                 }
                 qualifying++;
@@ -93,9 +99,9 @@ public final class ShopRun {
             totalMatched += matched;
             complete &= r.errors().isEmpty();
             summary.add(String.format("%-22s %4d products (%d category/API pages, %d product pages read, %d from cache);"
-                            + " 46–100%% vol: %d, matched %d; below/above: %d; ABV not stated: %d%s",
+                            + " 46–100%% vol: %d, matched %d; excluded brands: %d; below/above: %d; ABV not stated: %d%s",
                     r.shop().id(), r.products().size(), r.listingPages(), r.productPagesRead(), r.fromCache(),
-                    qualifying, matched, outside, noAbv, r.errors().isEmpty() ? "" : "; " + r.errors().size() + " errors"));
+                    qualifying, matched, excluded, outside, noAbv, r.errors().isEmpty() ? "" : "; " + r.errors().size() + " errors"));
             r.errors().stream().limit(5).forEach(e -> summary.add("    ERROR: " + e));
         }
         write(out, rows);

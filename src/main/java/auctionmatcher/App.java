@@ -24,6 +24,7 @@ import auctionmatcher.db.WorkbookReader;
 import auctionmatcher.match.Matcher;
 import auctionmatcher.pipeline.AuctionFilter;
 import auctionmatcher.pipeline.CsvExporter;
+import auctionmatcher.pipeline.ExcludedBrands;
 import auctionmatcher.text.Values;
 
 import java.nio.file.Path;
@@ -50,6 +51,8 @@ import java.util.concurrent.Future;
  * --show-browser  --fresh (ignore the resume checkpoint)
  * --email (send the results of a complete run to the addresses in email-recipients.txt)
  * --no-whiskyfun-update (use the local WhiskyFun copy as it is)
+ * <p>
+ * Lots and products of the {@link ExcludedBrands} are left out of all results.
  * <p>
  * Rum, cognac and armagnac lots (by their auction category) are rated by WhiskyFun, whiskies by the workbook.
  * <p>
@@ -205,10 +208,14 @@ public final class App {
         for (CollectionResult r : results) {
             List<AuctionItem> lots = new ArrayList<>(r.items);
             lots.sort(Comparator.comparingLong(a -> Long.parseLong(a.itemId())));
-            int qualifying = 0, rejected = 0, matched = 0, matchedNoRating = 0, ambiguous = 0, unmatched = 0;
+            int qualifying = 0, rejected = 0, excluded = 0, matched = 0, matchedNoRating = 0, ambiguous = 0, unmatched = 0;
             for (AuctionItem lot : lots) {
                 if (AuctionFilter.DEFAULT.rejection(lot) != null) {
                     rejected++; // current bid now above 120 or ABV outside the range on the item page
+                    continue;
+                }
+                if (ExcludedBrands.excludes(lot)) {
+                    excluded++;
                     continue;
                 }
                 qualifying++;
@@ -242,7 +249,7 @@ public final class App {
             }
             totalQualifying += qualifying;
             totalMatched += matched;
-            int accounted = qualifying + rejected + r.failures.size();
+            int accounted = qualifying + rejected + excluded + r.failures.size();
             if (accounted != r.listedIds.size() && !r.limited) {
                 r.errors.add("accounting mismatch: " + r.listedIds.size() + " lots listed, " + accounted + " accounted for");
             }
@@ -250,11 +257,11 @@ public final class App {
             summary.add(String.format("%s  auction %s (closes %s)%n"
                             + "    filtered browser: %d lots declared, %d result pages, %d lots listed%n"
                             + "    text listing: %d lots in auction, %d extra qualifying lots taken from it%n"
-                            + "    read from item pages: %d   qualifying now: %d   rejected on item page (bid/ABV): %d   failed: %d%n"
+                            + "    read from item pages: %d   qualifying now: %d   rejected on item page (bid/ABV): %d   excluded brands: %d   failed: %d%n"
                             + "    matched: %d (of which without rating: %d)   ambiguous: %d   no match: %d",
                     r.site.displayName(), r.auctionId, r.auctionCloses, r.filteredCountDeclared, r.pagesVisited,
                     r.listedIds.size(), r.textListingLots, r.addedFromTextListing.size(), lots.size(), qualifying,
-                    rejected, r.failures.size(), matched, matchedNoRating, ambiguous, unmatched));
+                    rejected, excluded, r.failures.size(), matched, matchedNoRating, ambiguous, unmatched));
             r.failures.entrySet().stream().limit(20).forEach(f -> summary.add("    FAILED lot " + f.getKey() + ": " + f.getValue()));
             r.errors.forEach(e -> summary.add("    ERROR: " + e));
             r.notes.forEach(n -> summary.add("    note: " + n));
